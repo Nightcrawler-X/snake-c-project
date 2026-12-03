@@ -246,8 +246,14 @@ void update(Game *g) {
 
     // Запоминаем старый хвост на случай роста, увеличиваем массив при необходимости
     Pos old_tail = g->snake.body[g->snake.len - 1];
-    if (ate && !grow_snake(&g->snake)) return;
-    if (ate) g->snake.len++;
+    if (ate) {
+        if (!grow_snake(&g->snake)) {
+            g->state = GAME_OVER;
+            system("cls");
+            return;
+        }
+        g->snake.len++;
+    }
 
     // Сдвигаем сегменты тела с конца к голове, сохраняя порядок
     for (int i = g->snake.len - 1; i > 0; i--) {
