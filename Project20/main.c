@@ -5,6 +5,11 @@
 #include <windows.h> // GetAsyncKeyState(), SetConsoleCursorPosition(), GetTickCount64(), Sleep()
 #include <time.h>    // time() for seeding the random number generator
 
+// Speed-up tuning: every SPEEDUP_EVERY eaten items the delay is multiplied by SPEEDUP_PERCENT / 100
+#define MIN_DELAY 70       // Lowest allowed step delay in milliseconds
+#define SPEEDUP_EVERY 5    // Number of food items between speed-ups
+#define SPEEDUP_PERCENT 94 // New delay = old delay * 94% (about 6% faster each time)
+
 // Enumeration of all possible game states
 typedef enum {
     MENU,      // Start menu for speed selection
@@ -334,10 +339,13 @@ void update(Game* g, int* run) {
             save_best(g->best);
         }
 
-        // Decrease step delay by 15 ms every 3 items eaten, capped at a minimum of 45 ms
-        if (g->eaten % 3 == 0 && g->delay > 45) {
-            g->delay -= 15;
-            if (g->delay < 45) g->delay = 45;
+        // Proportional speed-up: every SPEEDUP_EVERY items the delay shrinks by ~6%,
+        // never going below MIN_DELAY
+        if (g->eaten % SPEEDUP_EVERY == 0 && g->delay > MIN_DELAY) {
+            int d = g->delay * SPEEDUP_PERCENT / 100;
+            if (d >= g->delay) d = g->delay - 1; // guard against integer rounding stalling the speed-up
+            if (d < MIN_DELAY) d = MIN_DELAY;
+            g->delay = d;
         }
 
         if (!spawn_food(g)) {
