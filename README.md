@@ -5,7 +5,7 @@ Console-based Snake game in C for Windows built with Visual Studio.
 ## Platform and Dependencies
 * **OS:** Windows
 * **Compiler / IDE:** Microsoft Visual Studio (MSVC, C11/C17)
-* **Dependencies:** C standard library (`stdio.h`, `stdlib.h`, `time.h`) and Windows headers (`windows.h`, `conio.h`)
+* **Dependencies:** C standard library (`stdio.h`, `stdlib.h`, `string.h`, `time.h`) and Windows headers (`windows.h`, `conio.h`)
 
 ## Build and Run
 1. Open the solution or project in Visual Studio (`Debug`, `x64`).
