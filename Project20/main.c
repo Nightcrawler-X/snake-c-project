@@ -27,7 +27,7 @@ typedef struct {
 
 // Structure representing the snake
 typedef struct {
-    Pos *body;  // Dynamic array of segments on the heap (body[0] is the head)
+    Pos* body;  // Dynamic array of segments on the heap (body[0] is the head)
     int len;    // Current length of the snake (number of occupied segments)
     int cap;    // Capacity of the body array (total allocated memory)
     Dir dir;    // Current movement direction
@@ -53,24 +53,26 @@ int load_best(void);
 void save_best(int best);
 void hide_cursor(void);
 void reset_cursor(void);
-int on_snake(const Snake *s, int x, int y, int skip_tail);
-int init_snake(Snake *s, int x, int y);
-void free_snake(Snake *s);
-int grow_snake(Snake *s);
-int spawn_food(Game *g);
-int start_game(Game *g, int speed_delay);
+int on_snake(const Snake* s, int x, int y, int skip_tail);
+int init_snake(Snake* s, int x, int y);
+void free_snake(Snake* s);
+int grow_snake(Snake* s);
+int spawn_food(Game* g);
+int start_game(Game* g, int speed_delay);
 int opposite(Dir a, Dir b);
-void set_dir(Snake *s, Dir d);
-void input(Game *g, int *run);
-void update(Game *g, int *run);
-void draw(const Game *g);
+void set_dir(Snake* s, Dir d);
+void input(Game* g, int* run);
+void update(Game* g, int* run);
+void draw(const Game* g);
 
 // Entry point: initializes the game, runs the main loop, and frees resources on exit
 int main(void) {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
     srand((unsigned)time(NULL));
     hide_cursor();
 
-    Game g = { .w = 20, .h = 15, .best = load_best(), .state = MENU, .need_redraw = 1 };
+    Game g = { .w = 20, .h = 15, .best = load_best(), .state = MENU, .need_redraw = 1, .delay = 150 };
     if (!init_snake(&g.snake, g.w / 2, g.h / 2)) return 1;
 
     int run = 1;
@@ -79,14 +81,8 @@ int main(void) {
     while (run) {
         input(&g, &run);
 
-        // Compensate for console character aspect ratio so vertical speed matches horizontal speed
-        ULONGLONG current_delay = (ULONGLONG)g.delay;
-        if (g.snake.dir == UP || g.snake.dir == DOWN) {
-            current_delay = (ULONGLONG)(g.delay * 1.8);
-        }
-
-        // Advance snake only while PLAYING and once the step interval has elapsed
-        if (g.state == PLAYING && GetTickCount64() - g.last_tick >= current_delay) {
+        // Advance snake at the same interval in every direction
+        if (g.state == PLAYING && GetTickCount64() - g.last_tick >= (ULONGLONG)g.delay) {
             update(&g, &run);
             g.last_tick = GetTickCount64();
         }
@@ -107,7 +103,7 @@ int main(void) {
 
 // Loads the high score from best.txt (safely returns 0 if missing or invalid)
 int load_best(void) {
-    FILE *f = fopen("best.txt", "r");
+    FILE* f = fopen("best.txt", "r");
     int b = 0;
     if (!f) return 0;
     if (fscanf(f, "%d", &b) != 1 || b < 0) b = 0;
@@ -117,7 +113,7 @@ int load_best(void) {
 
 // Saves a new high score to best.txt
 void save_best(int best) {
-    FILE *f = fopen("best.txt", "w");
+    FILE* f = fopen("best.txt", "w");
     if (!f) return;
     fprintf(f, "%d\n", best);
     fclose(f);
@@ -136,7 +132,7 @@ void reset_cursor(void) {
 }
 
 // Checks if cell (x, y) is occupied by the snake
-int on_snake(const Snake *s, int x, int y, int skip_tail) {
+int on_snake(const Snake* s, int x, int y, int skip_tail) {
     int n = s->len;
     if (skip_tail && n > 1) n--;
     for (int i = 0; i < n; i++) {
@@ -146,12 +142,12 @@ int on_snake(const Snake *s, int x, int y, int skip_tail) {
 }
 
 // Initializes the snake: allocates memory for 4 segments via malloc and places the head at (x, y)
-int init_snake(Snake *s, int x, int y) {
+int init_snake(Snake* s, int x, int y) {
     s->cap = 4;
     s->len = 1;
     s->dir = NONE;
     s->turned = 0;
-    s->body = (Pos *)malloc((size_t)s->cap * sizeof(Pos));
+    s->body = (Pos*)malloc((size_t)s->cap * sizeof(Pos));
     if (!s->body) return 0;
     s->body[0].x = x;
     s->body[0].y = y;
@@ -159,7 +155,7 @@ int init_snake(Snake *s, int x, int y) {
 }
 
 // Frees the snake's dynamic memory
-void free_snake(Snake *s) {
+void free_snake(Snake* s) {
     free(s->body);
     s->body = NULL;
     s->len = 0;
@@ -167,10 +163,10 @@ void free_snake(Snake *s) {
 }
 
 // Doubles the capacity of the segment array via realloc when full
-int grow_snake(Snake *s) {
+int grow_snake(Snake* s) {
     if (s->len < s->cap) return 1;
     int new_cap = s->cap * 2;
-    Pos *tmp = (Pos *)realloc(s->body, (size_t)new_cap * sizeof(Pos));
+    Pos* tmp = (Pos*)realloc(s->body, (size_t)new_cap * sizeof(Pos));
     if (!tmp) return 0;
     s->body = tmp;
     s->cap = new_cap;
@@ -178,7 +174,7 @@ int grow_snake(Snake *s) {
 }
 
 // Spawns new food on a random empty cell (returns 0 if board is full)
-int spawn_food(Game *g) {
+int spawn_food(Game* g) {
     int total = g->w * g->h;
     if (g->snake.len >= total) return 0;
     int free_cells = total - g->snake.len;
@@ -200,7 +196,7 @@ int spawn_food(Game *g) {
 }
 
 // Starts or restarts the game with the chosen initial speed and resets the step timer
-int start_game(Game *g, int speed_delay) {
+int start_game(Game* g, int speed_delay) {
     free_snake(&g->snake);
     if (!init_snake(&g->snake, g->w / 2, g->h / 2)) return 0;
     g->start_delay = speed_delay;
@@ -217,11 +213,11 @@ int start_game(Game *g, int speed_delay) {
 // Checks if two directions are opposite (180-degree reversal)
 int opposite(Dir a, Dir b) {
     return (a == UP && b == DOWN) || (a == DOWN && b == UP) ||
-           (a == LEFT && b == RIGHT) || (a == RIGHT && b == LEFT);
+        (a == LEFT && b == RIGHT) || (a == RIGHT && b == LEFT);
 }
 
 // Changes the snake's direction while preventing 180-degree turns and double-taps per tick
-void set_dir(Snake *s, Dir d) {
+void set_dir(Snake* s, Dir d) {
     if (d == NONE || s->turned) return;
     if (s->dir != NONE && opposite(s->dir, d)) return;
     s->dir = d;
@@ -229,7 +225,7 @@ void set_dir(Snake *s, Dir d) {
 }
 
 // Reads physical key states via WinAPI (works regardless of keyboard layout or Caps Lock)
-void input(Game *g, int *run) {
+void input(Game* g, int* run) {
     // Exit on X or Esc
     if (GetAsyncKeyState('X') & 0x8000 || GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
         *run = 0;
@@ -245,7 +241,8 @@ void input(Game *g, int *run) {
             *run = 0;
             return;
         }
-    } else if (g->state == PLAYING) {
+    }
+    else if (g->state == PLAYING) {
         if (GetAsyncKeyState('W') & 0x8000 || GetAsyncKeyState(VK_UP) & 0x8000)    set_dir(&g->snake, UP);
         if (GetAsyncKeyState('S') & 0x8000 || GetAsyncKeyState(VK_DOWN) & 0x8000)  set_dir(&g->snake, DOWN);
         if (GetAsyncKeyState('A') & 0x8000 || GetAsyncKeyState(VK_LEFT) & 0x8000)  set_dir(&g->snake, LEFT);
@@ -257,14 +254,16 @@ void input(Game *g, int *run) {
             g->need_redraw = 1;
             system("cls");
         }
-    } else if (g->state == PAUSED) {
+    }
+    else if (g->state == PAUSED) {
         if (GetAsyncKeyState('P') & 0x0001) {
             g->state = PLAYING;
             g->last_tick = GetTickCount64();
             g->need_redraw = 1;
             system("cls");
         }
-    } else if (g->state == GAME_OVER || g->state == WIN) {
+    }
+    else if (g->state == GAME_OVER || g->state == WIN) {
         if ((GetAsyncKeyState('R') & 0x8000) && !start_game(g, g->start_delay)) {
             *run = 0;
             return;
@@ -281,7 +280,7 @@ void input(Game *g, int *run) {
 }
 
 // Advances the game by one tick: moves the head, checks collisions, handles growth and speed-up
-void update(Game *g, int *run) {
+void update(Game* g, int* run) {
     if (g->state != PLAYING) return;
 
     g->snake.turned = 0;
@@ -350,7 +349,7 @@ void update(Game *g, int *run) {
 }
 
 // Renders the current screen: menu, board, pause overlay, or game over/win message
-void draw(const Game *g) {
+void draw(const Game* g) {
     reset_cursor();
 
     if (g->state == MENU) {
@@ -358,13 +357,14 @@ void draw(const Game *g) {
         return;
     }
 
-    // Draw border (#), head (O), food (@), and body (o)
+    // Draw each logical cell twice horizontally to make the visual cells closer to square
     for (int y = -1; y <= g->h; y++) {
         for (int x = -1; x <= g->w; x++) {
-            if (y == -1 || y == g->h || x == -1 || x == g->w) putchar('#');
-            else if (x == g->snake.body[0].x && y == g->snake.body[0].y) putchar('O');
-            else if (x == g->food.x && y == g->food.y) putchar('@');
-            else putchar(on_snake(&g->snake, x, y, 0) ? 'o' : ' ');
+            if (y == -1 || y == g->h || x == -1 || x == g->w) printf("▪▪");
+            else if (x == g->snake.body[0].x && y == g->snake.body[0].y) printf("██");
+            else if (x == g->food.x && y == g->food.y) printf("◆◆");
+            else if (on_snake(&g->snake, x, y, 0)) printf("▓▓");
+            else printf("  ");
         }
         putchar('\n');
     }
