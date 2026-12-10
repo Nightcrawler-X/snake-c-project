@@ -1,29 +1,29 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
-#include <conio.h>     // _kbhit() и _getch() для считывания клавиш без Enter
+#include <conio.h>     // _kbhit() и _getch()
 #include <windows.h>   // SetConsoleCursorPosition(), GetTickCount64(), Sleep()
 #include <time.h>      // time() для генератора случайных чисел
 
-// Перечисление (enum) всех возможных состояний игры
+
 typedef enum {
-    MENU,       // Стартовое меню выбора скорости
-    PLAYING,    // Идёт активная игра
-    PAUSED,     // Игра на паузе
-    GAME_OVER,  // Проигрыш (врезались в стену или в себя)
-    WIN         // Победа (вся карта заполнена змейкой)
+    MENU,       
+    PLAYING,   
+    PAUSED,    
+    GAME_OVER,  
+    WIN         
 } State;
 
-// Перечисление (enum) направлений движения змейки
+
 typedef enum {
-    NONE,       // Змейка ещё стоит на старте и ждёт первого нажатия
+    NONE,       
     UP,
     DOWN,
     LEFT,
     RIGHT
 } Dir;
 
-// Структура одной клетки на игровом поле
+
 typedef struct {
     int x, y;
 } Pos;
@@ -37,7 +37,7 @@ typedef struct {
     int turned;  // Флаг: 1 — уже повернули на этом шаге (защита от двойного нажатия)
 } Snake;
 
-// Главная структура состояния всей игры (передаётся в функции по указателю)
+// Главная структура состояния всей игры 
 typedef struct {
     int w, h;        // Ширина и высота игрового поля
     Snake snake;     // Сама змейка
@@ -50,8 +50,7 @@ typedef struct {
     int eaten;       // Сколько яблок съедено в текущей партии (для ускорения)
 } Game;
 
-// Загружает рекорд из файла best.txt.
-// Если файла нет или в нём мусор/отрицательное число — безопасно возвращает 0.
+
 int load_best(void) {
     FILE *f = fopen("best.txt", "r");
     int b = 0;
@@ -69,8 +68,8 @@ void save_best(int best) {
     fclose(f);
 }
 
-// Переводит курсор консоли в левый верхний угол (0, 0),
-// чтобы перерисовывать кадр поверх старого без мерцания.
+
+
 void reset_cursor(void) {
     COORD p = { 0, 0 };
     SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), p);
@@ -88,20 +87,20 @@ int on_snake(const Snake *s, int x, int y, int skip_tail) {
 }
 
 // Создаёт змейку: выделяет память через malloc на 4 сегмента и ставит голову в (x, y).
-// Возвращает 1 при успехе или 0, если память не выделилась (malloc вернул NULL).
+// Возвращает 1 при успехе или 0, если память не выделилась 
 int init_snake(Snake *s, int x, int y) {
     s->cap = 4;
     s->len = 1;
     s->dir = NONE;
     s->turned = 0;
     s->body = malloc((size_t)s->cap * sizeof(Pos));
-    if (!s->body) return 0; // Проверка на NULL по регламенту
+    if (!s->body) return 0; 
     s->body[0].x = x;
     s->body[0].y = y;
     return 1;
 }
 
-// Освобождает динамическую память змейки (вызывается при рестарте и при выходе).
+// Освобождает динамическую память
 void free_snake(Snake *s) {
     free(s->body);
     s->body = NULL;
@@ -114,7 +113,7 @@ int grow_snake(Snake *s) {
     if (s->len < s->cap) return 1; // Место ещё есть, расширять не нужно
     int new_cap = s->cap * 2;
     Pos *tmp = realloc(s->body, (size_t)new_cap * sizeof(Pos));
-    if (!tmp) return 0; // Если realloc не удался, старый указатель s->body не теряется
+    if (!tmp) return 0; 
     s->body = tmp;
     s->cap = new_cap;
     return 1;
@@ -146,7 +145,7 @@ int spawn_food(Game *g) {
 }
 
 // Запускает или полностью перезапускает игру с выбранной стартовой скоростью.
-// Очищает старую память змейки и выделяет заново без утечек.
+
 int start_game(Game *g, int speed_delay) {
     free_snake(&g->snake);
     if (!init_snake(&g->snake, g->w / 2, g->h / 2)) return 0;
@@ -166,9 +165,9 @@ int opposite(Dir a, Dir b) {
            (a == LEFT && b == RIGHT) || (a == RIGHT && b == LEFT);
 }
 
-// Меняет направление змейки, запрещая:
-// 1) прямой разворот на 180 градусов;
-// 2) повторный поворот на том же шаге (защита от быстрого двойного нажатия).
+
+//  прямой разворот на 180 градусов;
+
 void set_dir(Snake *s, Dir d) {
     if (d == NONE || s->turned) return;
     if (s->dir != NONE && opposite(s->dir, d)) return;
@@ -176,7 +175,7 @@ void set_dir(Snake *s, Dir d) {
     s->turned = 1;
 }
 
-// Считывает нажатия клавиш без ожидания Enter и управляет состояниями игры.
+// Считывает нажатия клавиш без ожидания Enter и управляет
 void input(Game *g, int *run) {
     while (_kbhit()) {
         int ch = _getch();
@@ -193,7 +192,7 @@ void input(Game *g, int *run) {
             continue;
         }
 
-        // Выход из программы на X в любом состоянии
+        // Выход из программы на X 
         if (ch == 'x' || ch == 'X') { *run = 0; return; }
 
         if (g->state == MENU) {
@@ -226,7 +225,7 @@ void update(Game *g) {
     int nx = g->snake.body[0].x + (g->snake.dir == RIGHT) - (g->snake.dir == LEFT);
     int ny = g->snake.body[0].y + (g->snake.dir == DOWN)  - (g->snake.dir == UP);
 
-    // 1. Проверка столкновения со стеной
+    //  Проверка столкновения со стеной
     if (nx < 0 || nx >= g->w || ny < 0 || ny >= g->h) {
         g->state = GAME_OVER;
         system("cls");
@@ -236,7 +235,7 @@ void update(Game *g) {
     // Проверяем, съест ли змейка еду на этом шаге
     int ate = (nx == g->food.x && ny == g->food.y);
 
-    // 2. Проверка столкновения с телом.
+    //  Проверка столкновения с телом.
     // Если еду НЕ съели (!ate == 1), кончик хвоста сейчас уедет, поэтому в него заезжать можно.
     if (on_snake(&g->snake, nx, ny, !ate)) {
         g->state = GAME_OVER;
@@ -323,17 +322,17 @@ int main(void) {
     while (run) {
         input(&g, &run);
 
-        // Двигаем змейку только в состоянии PLAYING и только когда прошёл интервал g.delay
+        // Двигаем змейку только в состоянии play и только когда прошёл интервал g.delay
         if (g.state == PLAYING && GetTickCount64() - last >= (ULONGLONG)g.delay) {
             update(&g);
             last = GetTickCount64();
         }
 
         draw(&g);
-        Sleep(15); // Небольшая пауза, чтобы не грузить процессор на 100%
+        Sleep(15); // Небольшая пауза, чтобы не грузить процессор 
     }
 
-    // Освобождаем динамическую память перед выходом из программы
+    
     free_snake(&g.snake);
     return 0;
 }
