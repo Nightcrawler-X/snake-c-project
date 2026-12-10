@@ -443,7 +443,7 @@ void draw(const Game* g) {
         putchar('\n');
     }
 
-    printf("Score: %d | Best: %d | Delay: %d ms | R - Restart\n", g->score, g->best, g->delay);
+    printf("Score: %d | Best: %d | Delay: %d ms | P - Pause | R - Restart\n", g->score, g->best, g->delay);
     if (g->state == PAUSED) printf("PAUSED (P to resume)\n");
     if (g->state == GAME_OVER) printf("GAME OVER! R - Restart | M - Menu | X - Exit\n");
     if (g->state == WIN) printf("YOU WIN! R - Restart | M - Menu | X - Exit\n");
