@@ -1,58 +1,122 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
-#include <conio.h>     // _kbhit() и _getch()
-#include <windows.h>   // SetConsoleCursorPosition(), GetTickCount64(), Sleep()
-#include <time.h>      // time() для генератора случайных чисел
+#include <conio.h>   // _kbhit() and _getch() for clearing the console input buffer
+#include <windows.h> // GetAsyncKeyState(), SetConsoleCursorPosition(), GetTickCount64(), Sleep()
+#include <time.h>    // time() for seeding the random number generator
+#include <string.h>  // strcmp() for the --test command-line flag
 
+// Speed-up tuning: every SPEEDUP_EVERY eaten items the delay is multiplied by SPEEDUP_PERCENT / 100
+#define MIN_DELAY 70       // Lowest allowed step delay in milliseconds
+#define SPEEDUP_EVERY 5    // Number of food items between speed-ups
+#define SPEEDUP_PERCENT 94 // New delay = old delay * 94% (about 6% faster each time)
 
+// Enumeration of all possible game states
 typedef enum {
-    MENU,       
-    PLAYING,   
-    PAUSED,    
-    GAME_OVER,  
-    WIN         
+    MENU,      // Start menu for speed selection
+    PLAYING,   // Active gameplay
+    PAUSED,    // Game is paused
+    GAME_OVER, // Loss (collided with a wall or self)
+    WIN        // Victory (entire map is filled by the snake)
 } State;
 
-
+// Enumeration of snake movement directions
 typedef enum {
-    NONE,       
-    UP,
-    DOWN,
-    LEFT,
-    RIGHT
+    NONE,      // Snake is stationary at the start, waiting for first input
+    UP, DOWN, LEFT, RIGHT
 } Dir;
 
-
+// Structure representing a single grid cell on the board
 typedef struct {
     int x, y;
 } Pos;
 
-// Структура змейки
+// Structure representing the snake
 typedef struct {
-    Pos *body;   // Динамический массив сегментов в куче (body[0] — голова)
-    int len;     // Текущая длина змейки (сколько сегментов занято)
-    int cap;     // Вместимость массива body (сколько всего памяти выделено)
-    Dir dir;     // Текущее направление движения
-    int turned;  // Флаг: 1 — уже повернули на этом шаге (защита от двойного нажатия)
+    Pos* body;  // Dynamic array of segments on the heap (body[0] is the head)
+    int len;    // Current length of the snake (number of occupied segments)
+    int cap;    // Capacity of the body array (total allocated memory)
+    Dir dir;    // Current movement direction
+    int turned; // Flag: 1 if already turned during this tick
 } Snake;
 
-// Главная структура состояния всей игры 
+// Main game state structure (passed to functions by pointer)
 typedef struct {
-    int w, h;        // Ширина и высота игрового поля
-    Snake snake;     // Сама змейка
-    Pos food;        // Координаты текущей еды (вложенная структура Pos)
-    State state;     // Текущее состояние игры (меню, игра, пауза и т.д.)
-    int score;       // Текущие очки
-    int best;        // Рекорд за всё время
-    int delay;       // Текущая задержка между шагами в миллисекундах (меньше = быстрее)
-    int start_delay; // Выбранная в меню стартовая задержка (нужна для рестарта)
-    int eaten;       // Сколько яблок съедено в текущей партии (для ускорения)
+    int w, h;           // Width and height of the playing field
+    Snake snake;        // The snake instance
+    Pos food;           // Coordinates of the current food item
+    State state;        // Current game state (menu, playing, paused, etc.)
+    int score;          // Current score
+    int best;           // All-time high score
+    int delay;          // Current step delay in milliseconds (lower = faster)
+    int start_delay;    // Initial delay selected in the menu (used for restarts)
+    int eaten;          // Number of food items eaten in the current run
+    ULONGLONG last_tick;// Timestamp of the last snake step
+    int need_redraw;    // Flag: 1 if the screen needs to be redrawn
+    int p_down;         // Previous state of the P key (for reliable press detection)
+    int key_down[4];    // Previous state of UP/DOWN/LEFT/RIGHT keys (for press detection)
+    int test;           // 1 if started with --test (small board, high score is not saved)
 } Game;
 
+int load_best(void);
+void save_best(int best);
+void hide_cursor(void);
+void reset_cursor(void);
+int on_snake(const Snake* s, int x, int y, int skip_tail);
+int snake_create(Snake* s, int x, int y);
+void snake_destroy(Snake* s);
+int grow_snake(Snake* s);
+Game* game_create(int w, int h, int test);
+void game_destroy(Game* g);
+int spawn_food(Game* g);
+int start_game(Game* g, int speed_delay);
+int opposite(Dir a, Dir b);
+void set_dir(Snake* s, Dir d);
+void input(Game* g, int* run);
+void update(Game* g, int* run);
+void draw(const Game* g);
 
+// Entry point: creates the game on the heap, runs the main loop, and destroys it on exit.
+// Run with "--test" to get a tiny 4x3 board (same game logic) for demonstrating rare cases.
+int main(int argc, char** argv) {
+    int test = (argc > 1 && strcmp(argv[1], "--test") == 0);
+
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    srand((unsigned)time(NULL));
+    hide_cursor();
+
+    Game* g = test ? game_create(4, 3, 1) : game_create(20, 15, 0);
+    if (!g) return 1;
+
+    int run = 1;
+
+    while (run) {
+        input(g, &run);
+
+        // Advance snake at the same interval in every direction
+        if (g->state == PLAYING && GetTickCount64() - g->last_tick >= (ULONGLONG)g->delay) {
+            update(g, &run);
+            g->last_tick = GetTickCount64();
+        }
+
+        // Redraw screen only when state or positions have changed
+        if (g->need_redraw) {
+            draw(g);
+            g->need_redraw = 0;
+        }
+
+        Sleep(15); // Brief sleep to prevent 100% CPU usage
+    }
+
+    // Free all dynamic memory (snake body and the game state itself) before exiting
+    game_destroy(g);
+    return 0;
+}
+
+// Loads the high score from best.txt (safely returns 0 if missing or invalid)
 int load_best(void) {
-    FILE *f = fopen("best.txt", "r");
+    FILE* f = fopen("best.txt", "r");
     int b = 0;
     if (!f) return 0;
     if (fscanf(f, "%d", &b) != 1 || b < 0) b = 0;
@@ -60,24 +124,28 @@ int load_best(void) {
     return b;
 }
 
-// Сохраняет новый рекорд в файл best.txt.
+// Saves a new high score to best.txt
 void save_best(int best) {
-    FILE *f = fopen("best.txt", "w");
+    FILE* f = fopen("best.txt", "w");
     if (!f) return;
     fprintf(f, "%d\n", best);
     fclose(f);
 }
 
+// Hides the blinking console cursor to prevent visual artifacts during redraws
+void hide_cursor(void) {
+    CONSOLE_CURSOR_INFO ci = { 100, FALSE };
+    SetConsoleCursorInfo(GetStdHandle(STD_OUTPUT_HANDLE), &ci);
+}
 
-
+// Moves the console cursor to the top-left corner (0, 0) to overwrite the frame cleanly
 void reset_cursor(void) {
     COORD p = { 0, 0 };
     SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), p);
 }
 
-// Проверяет, находится ли клетка (x, y) на змейке.
-// Если skip_tail == 1, последний сегмент хвоста не проверяется (он уедет на этом шаге).
-int on_snake(const Snake *s, int x, int y, int skip_tail) {
+// Checks if cell (x, y) is occupied by the snake
+int on_snake(const Snake* s, int x, int y, int skip_tail) {
     int n = s->len;
     if (skip_tail && n > 1) n--;
     for (int i = 0; i < n; i++) {
@@ -86,49 +154,73 @@ int on_snake(const Snake *s, int x, int y, int skip_tail) {
     return 0;
 }
 
-// Создаёт змейку: выделяет память через malloc на 4 сегмента и ставит голову в (x, y).
-// Возвращает 1 при успехе или 0, если память не выделилась 
-int init_snake(Snake *s, int x, int y) {
+// Creates the snake: allocates memory for 4 segments via malloc and places the head at (x, y)
+int snake_create(Snake* s, int x, int y) {
     s->cap = 4;
     s->len = 1;
     s->dir = NONE;
     s->turned = 0;
-    s->body = malloc((size_t)s->cap * sizeof(Pos));
-    if (!s->body) return 0; 
+    s->body = (Pos*)malloc((size_t)s->cap * sizeof(Pos));
+    if (!s->body) return 0;
     s->body[0].x = x;
     s->body[0].y = y;
     return 1;
 }
 
-// Освобождает динамическую память
-void free_snake(Snake *s) {
+// Destroys the snake: frees its dynamic memory (safe to call twice)
+void snake_destroy(Snake* s) {
     free(s->body);
     s->body = NULL;
     s->len = 0;
     s->cap = 0;
 }
 
-// Увеличивает вместимость массива сегментов в 2 раза через realloc, если место кончилось.
-int grow_snake(Snake *s) {
-    if (s->len < s->cap) return 1; // Место ещё есть, расширять не нужно
+// Doubles the capacity of the segment array via realloc when full
+int grow_snake(Snake* s) {
+    if (s->len < s->cap) return 1;
     int new_cap = s->cap * 2;
-    Pos *tmp = realloc(s->body, (size_t)new_cap * sizeof(Pos));
-    if (!tmp) return 0; 
+    Pos* tmp = (Pos*)realloc(s->body, (size_t)new_cap * sizeof(Pos));
+    if (!tmp) return 0;
     s->body = tmp;
     s->cap = new_cap;
     return 1;
 }
 
-// Ставит новую еду в случайную свободную клетку (никогда не ставит на змейку).
-// Если свободных клеток не осталось (вся карта заполнена) — возвращает 0 (победа).
-int spawn_food(Game *g) {
+// Allocates the whole game state on the heap (calloc), loads the high score and creates the snake.
+// Returns NULL if any allocation fails (nothing is leaked in that case).
+Game* game_create(int w, int h, int test) {
+    Game* g = (Game*)calloc(1, sizeof(Game));
+    if (!g) return NULL;
+    g->w = w;
+    g->h = h;
+    g->test = test;
+    g->best = load_best();
+    g->state = MENU;
+    g->need_redraw = 1;
+    g->delay = 150;
+    g->start_delay = 150;
+    if (!snake_create(&g->snake, w / 2, h / 2)) {
+        free(g);
+        return NULL;
+    }
+    g->last_tick = GetTickCount64();
+    return g;
+}
+
+// Frees the snake body and then the game state itself
+void game_destroy(Game* g) {
+    if (!g) return;
+    snake_destroy(&g->snake);
+    free(g);
+}
+
+// Spawns new food on a random empty cell (returns 0 if board is full)
+int spawn_food(Game* g) {
     int total = g->w * g->h;
-    if (g->snake.len >= total) return 0; // Поле заполнено — победа
-
+    if (g->snake.len >= total) return 0;
     int free_cells = total - g->snake.len;
-    int pick = rand() % free_cells; // Выбираем номер случайной свободной клетки
+    int pick = rand() % free_cells;
     int k = 0;
-
     for (int y = 0; y < g->h; y++) {
         for (int x = 0; x < g->w; x++) {
             if (!on_snake(&g->snake, x, y, 0)) {
@@ -144,161 +236,194 @@ int spawn_food(Game *g) {
     return 0;
 }
 
-// Запускает или полностью перезапускает игру с выбранной стартовой скоростью.
-
-int start_game(Game *g, int speed_delay) {
-    free_snake(&g->snake);
-    if (!init_snake(&g->snake, g->w / 2, g->h / 2)) return 0;
-
+// Starts or restarts the game with the chosen initial speed and resets the step timer
+int start_game(Game* g, int speed_delay) {
+    snake_destroy(&g->snake);
+    if (!snake_create(&g->snake, g->w / 2, g->h / 2)) return 0;
     g->start_delay = speed_delay;
     g->delay = speed_delay;
     g->score = 0;
     g->eaten = 0;
     g->state = spawn_food(g) ? PLAYING : WIN;
+    g->last_tick = GetTickCount64();
+    g->need_redraw = 1;
     system("cls");
     return 1;
 }
 
-// Проверяет, являются ли два направления противоположными (разворот на 180 градусов).
+// Checks if two directions are opposite (180-degree reversal)
 int opposite(Dir a, Dir b) {
     return (a == UP && b == DOWN) || (a == DOWN && b == UP) ||
-           (a == LEFT && b == RIGHT) || (a == RIGHT && b == LEFT);
+        (a == LEFT && b == RIGHT) || (a == RIGHT && b == LEFT);
 }
 
-
-//  прямой разворот на 180 градусов;
-
-void set_dir(Snake *s, Dir d) {
-    if (d == NONE || s->turned) return;
+// Changes the snake's direction while preventing 180-degree turns and double-taps per tick
+void set_dir(Snake* s, Dir d) {
+    // Ignore "same direction" so a held key cannot use up the one allowed turn per tick
+    if (d == NONE || d == s->dir || s->turned) return;
     if (s->dir != NONE && opposite(s->dir, d)) return;
     s->dir = d;
     s->turned = 1;
 }
 
-// Считывает нажатия клавиш без ожидания Enter и управляет
-void input(Game *g, int *run) {
-    while (_kbhit()) {
-        int ch = _getch();
+// Reads physical key states via WinAPI (works regardless of keyboard layout or Caps Lock)
+void input(Game* g, int* run) {
+    // Exit on X or Esc
+    if (GetAsyncKeyState('X') & 0x8000 || GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
+        *run = 0;
+        return;
+    }
 
-        // Стрелки в Windows передают два кода: сначала 0 или 224, потом код стрелки
-        if (ch == 0 || ch == 224) {
-            int arrow = _getch();
-            if (g->state == PLAYING) {
-                if (arrow == 72) set_dir(&g->snake, UP);
-                if (arrow == 80) set_dir(&g->snake, DOWN);
-                if (arrow == 75) set_dir(&g->snake, LEFT);
-                if (arrow == 77) set_dir(&g->snake, RIGHT);
-            }
-            continue;
+    // Detect a fresh press of P: key is down now but was not down on the previous poll
+    int p_now = (GetAsyncKeyState('P') & 0x8000) != 0;
+    int p_pressed = p_now && !g->p_down;
+    g->p_down = p_now;
+
+    if (g->state == MENU) {
+        if ((GetAsyncKeyState('1') & 0x8000 || GetAsyncKeyState(VK_NUMPAD1) & 0x8000) && !start_game(g, 150)) {
+            *run = 0;
+            return;
         }
-
-        // Выход из программы на X 
-        if (ch == 'x' || ch == 'X') { *run = 0; return; }
-
-        if (g->state == MENU) {
-            if (ch == '1') start_game(g, 150); // Медленный старт (150 мс на шаг)
-            if (ch == '2') start_game(g, 90);  // Быстрый старт (90 мс на шаг)
-        } else if (g->state == PLAYING) {
-            if (ch == 'w' || ch == 'W') set_dir(&g->snake, UP);
-            if (ch == 's' || ch == 'S') set_dir(&g->snake, DOWN);
-            if (ch == 'a' || ch == 'A') set_dir(&g->snake, LEFT);
-            if (ch == 'd' || ch == 'D') set_dir(&g->snake, RIGHT);
-            if (ch == 'p' || ch == 'P') { g->state = PAUSED; system("cls"); }
-        } else if (g->state == PAUSED) {
-            if (ch == 'p' || ch == 'P') { g->state = PLAYING; system("cls"); }
-        } else if (g->state == GAME_OVER || g->state == WIN) {
-            if (ch == 'r' || ch == 'R') start_game(g, g->start_delay); // Полный рестарт
-            if (ch == 'm' || ch == 'M') { g->state = MENU; system("cls"); } // В меню
+        if ((GetAsyncKeyState('2') & 0x8000 || GetAsyncKeyState(VK_NUMPAD2) & 0x8000) && !start_game(g, 90)) {
+            *run = 0;
+            return;
         }
     }
+    else if (g->state == PLAYING) {
+        // Turn only on a fresh key press, so a still-held old key cannot turn the snake back
+        int now[4] = {
+            (GetAsyncKeyState('W') & 0x8000) || (GetAsyncKeyState(VK_UP) & 0x8000),
+            (GetAsyncKeyState('S') & 0x8000) || (GetAsyncKeyState(VK_DOWN) & 0x8000),
+            (GetAsyncKeyState('A') & 0x8000) || (GetAsyncKeyState(VK_LEFT) & 0x8000),
+            (GetAsyncKeyState('D') & 0x8000) || (GetAsyncKeyState(VK_RIGHT) & 0x8000)
+        };
+        Dir dirs[4] = { UP, DOWN, LEFT, RIGHT };
+        for (int i = 0; i < 4; i++) {
+            if (now[i] && !g->key_down[i]) set_dir(&g->snake, dirs[i]);
+            g->key_down[i] = now[i];
+        }
+
+        // Pause on a fresh press of P (compare with the previous state instead of the unreliable 0x0001 bit)
+        if (p_pressed) {
+            g->state = PAUSED;
+            g->need_redraw = 1;
+            system("cls");
+        }
+    }
+    else if (g->state == PAUSED) {
+        if (p_pressed) {
+            g->state = PLAYING;
+            g->last_tick = GetTickCount64();
+            g->need_redraw = 1;
+            system("cls");
+        }
+    }
+    else if (g->state == GAME_OVER || g->state == WIN) {
+        if ((GetAsyncKeyState('R') & 0x8000) && !start_game(g, g->start_delay)) {
+            *run = 0;
+            return;
+        }
+        if (GetAsyncKeyState('M') & 0x8000) {
+            g->state = MENU;
+            g->need_redraw = 1;
+            system("cls");
+        }
+    }
+
+    // Flush console input buffer so pressed keys do not leak into the terminal after exit
+    while (_kbhit()) (void)_getch();
 }
 
-// Выполняет один шаг игры: движение головы, проверку столкновений, рост и ускорение.
-void update(Game *g) {
+// Advances the game by one tick: moves the head, checks collisions, handles growth and speed-up
+void update(Game* g, int* run) {
     if (g->state != PLAYING) return;
 
-    // Разрешаем новый поворот на этом шаге и ждём, пока игрок выберет направление
     g->snake.turned = 0;
     if (g->snake.dir == NONE) return;
 
-    // Вычисляем следующую координату головы
     int nx = g->snake.body[0].x + (g->snake.dir == RIGHT) - (g->snake.dir == LEFT);
-    int ny = g->snake.body[0].y + (g->snake.dir == DOWN)  - (g->snake.dir == UP);
+    int ny = g->snake.body[0].y + (g->snake.dir == DOWN) - (g->snake.dir == UP);
 
-    //  Проверка столкновения со стеной
+    // 1. Check wall collision
     if (nx < 0 || nx >= g->w || ny < 0 || ny >= g->h) {
         g->state = GAME_OVER;
+        g->need_redraw = 1;
         system("cls");
         return;
     }
 
-    // Проверяем, съест ли змейка еду на этом шаге
     int ate = (nx == g->food.x && ny == g->food.y);
 
-    //  Проверка столкновения с телом.
-    // Если еду НЕ съели (!ate == 1), кончик хвоста сейчас уедет, поэтому в него заезжать можно.
+    // 2. Check self-collision
+
     if (on_snake(&g->snake, nx, ny, !ate)) {
         g->state = GAME_OVER;
+        g->need_redraw = 1;
         system("cls");
         return;
     }
 
-    // Запоминаем старый хвост на случай роста, увеличиваем массив при необходимости
+    // Save old tail position for growth; exit safely if realloc fails
     Pos old_tail = g->snake.body[g->snake.len - 1];
-    if (ate) {
-        if (!grow_snake(&g->snake)) {
-            g->state = GAME_OVER;
-            system("cls");
-            return;
-        }
-        g->snake.len++;
+    if (ate && !grow_snake(&g->snake)) {
+        *run = 0;
+        return;
     }
+    if (ate) g->snake.len++;
 
-    // Сдвигаем сегменты тела с конца к голове, сохраняя порядок
+    // Shift body segments from tail to head
     for (int i = g->snake.len - 1; i > 0; i--) {
         g->snake.body[i] = (ate && i == g->snake.len - 1) ? old_tail : g->snake.body[i - 1];
     }
-    // Ставим голову на новую клетку
+
+    // Place head at the new position
     g->snake.body[0].x = nx;
     g->snake.body[0].y = ny;
 
-    // Если съели еду: начисляем очки, обновляем рекорд, ускоряемся и спавним новую еду
+    // Handle food consumption: add score, update high score, speed up, and spawn new food
     if (ate) {
         g->score += 10;
         g->eaten++;
         if (g->score > g->best) {
             g->best = g->score;
-            save_best(g->best);
+            if (!g->test) save_best(g->best); // test mode must not overwrite the real record
         }
-        // Каждые 3 яблока уменьшаем задержку на 15 мс, но не быстрее 45 мс
-        if (g->eaten % 3 == 0 && g->delay > 45) {
-            g->delay -= 15;
-            if (g->delay < 45) g->delay = 45;
+
+        // Proportional speed-up: every SPEEDUP_EVERY items the delay shrinks by ~6%,
+        // never going below MIN_DELAY
+        if (g->eaten % SPEEDUP_EVERY == 0 && g->delay > MIN_DELAY) {
+            int d = g->delay * SPEEDUP_PERCENT / 100;
+            if (d >= g->delay) d = g->delay - 1; // guard against integer rounding stalling the speed-up
+            if (d < MIN_DELAY) d = MIN_DELAY;
+            g->delay = d;
         }
-        // Если спавнить еду больше некуда — игрок заполнил всё поле и победил
+
         if (!spawn_food(g)) {
             g->state = WIN;
             system("cls");
         }
     }
+    g->need_redraw = 1;
 }
 
-// Отрисовывает текущий экран: меню, игровое поле, паузу или экран победы/проигрыша.
-void draw(const Game *g) {
+// Renders the current screen: menu, board, pause overlay, or game over/win message
+void draw(const Game* g) {
     reset_cursor();
 
     if (g->state == MENU) {
-        printf("=== SNAKE ===\nBest: %d\n\n1 - Slow start\n2 - Fast start\n\nWASD / Arrows | P - Pause | X - Exit\n", g->best);
+        printf("=== SNAKE ===%s\nBest: %d\n\n1 - Slow start\n2 - Fast start\n\nWASD / Arrows | P - Pause | X - Exit\n",
+            g->test ? " [TEST MODE: 4x3 board]" : "", g->best);
         return;
     }
 
-    // Рисуем рамку (#), голову (O), еду (*) и тело (o)
+    // Draw each logical cell twice horizontally to make the visual cells closer to square
     for (int y = -1; y <= g->h; y++) {
         for (int x = -1; x <= g->w; x++) {
-            if (y == -1 || y == g->h || x == -1 || x == g->w) putchar('#');
-            else if (x == g->snake.body[0].x && y == g->snake.body[0].y) putchar('O');
-            else if (x == g->food.x && y == g->food.y) putchar('*');
-            else putchar(on_snake(&g->snake, x, y, 0) ? 'o' : ' ');
+            if (y == -1 || y == g->h || x == -1 || x == g->w) printf("▪▪");
+            else if (x == g->snake.body[0].x && y == g->snake.body[0].y) printf("██");
+            else if (x == g->food.x && y == g->food.y) printf("◆◆");
+            else if (on_snake(&g->snake, x, y, 0)) printf("▓▓");
+            else printf("  ");
         }
         putchar('\n');
     }
@@ -307,32 +432,4 @@ void draw(const Game *g) {
     if (g->state == PAUSED) printf("PAUSED (P to resume)\n");
     if (g->state == GAME_OVER) printf("GAME OVER! R - Restart | M - Menu | X - Exit\n");
     if (g->state == WIN) printf("YOU WIN! R - Restart | M - Menu | X - Exit\n");
-}
-
-// Главная функция программы: инициализирует игру, крутит главный цикл и чистит память.
-int main(void) {
-    srand((unsigned)time(NULL));
-
-    Game g = { .w = 20, .h = 15, .best = load_best(), .state = MENU };
-    if (!init_snake(&g.snake, g.w / 2, g.h / 2)) return 1;
-
-    int run = 1;
-    ULONGLONG last = GetTickCount64(); // Время последнего шага змейки
-
-    while (run) {
-        input(&g, &run);
-
-        // Двигаем змейку только в состоянии play и только когда прошёл интервал g.delay
-        if (g.state == PLAYING && GetTickCount64() - last >= (ULONGLONG)g.delay) {
-            update(&g);
-            last = GetTickCount64();
-        }
-
-        draw(&g);
-        Sleep(15); // Небольшая пауза, чтобы не грузить процессор 
-    }
-
-    
-    free_snake(&g.snake);
-    return 0;
 }
