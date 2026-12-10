@@ -54,6 +54,7 @@ typedef struct {
     ULONGLONG last_tick;// Timestamp of the last snake step
     int need_redraw;    // Flag: 1 if the screen needs to be redrawn
     int p_down;         // Previous state of the P key (for reliable press detection)
+    int r_down;         // Previous state of the R key (for reliable press detection)
     int key_down[4];    // Previous state of UP/DOWN/LEFT/RIGHT keys (for press detection)
     int test;           // 1 if started with --test (small board, high score is not saved)
 } Game;
@@ -244,6 +245,10 @@ int start_game(Game* g, int speed_delay) {
     g->delay = speed_delay;
     g->score = 0;
     g->eaten = 0;
+
+    // Reset key edge-detection state so the first press after a restart is not ignored
+    for (int i = 0; i < 4; i++) g->key_down[i] = 0;
+
     g->state = spawn_food(g) ? PLAYING : WIN;
     g->last_tick = GetTickCount64();
     g->need_redraw = 1;
@@ -278,6 +283,20 @@ void input(Game* g, int* run) {
     int p_now = (GetAsyncKeyState('P') & 0x8000) != 0;
     int p_pressed = p_now && !g->p_down;
     g->p_down = p_now;
+
+    // Detect a fresh press of R: restart works in any state except the menu
+    int r_now = (GetAsyncKeyState('R') & 0x8000) != 0;
+    int r_pressed = r_now && !g->r_down;
+    g->r_down = r_now;
+
+    if (r_pressed && g->state != MENU) {
+        if (!start_game(g, g->start_delay)) {
+            *run = 0;
+            return;
+        }
+        while (_kbhit()) (void)_getch();
+        return;
+    }
 
     if (g->state == MENU) {
         if ((GetAsyncKeyState('1') & 0x8000 || GetAsyncKeyState(VK_NUMPAD1) & 0x8000) && !start_game(g, 150)) {
@@ -319,10 +338,6 @@ void input(Game* g, int* run) {
         }
     }
     else if (g->state == GAME_OVER || g->state == WIN) {
-        if ((GetAsyncKeyState('R') & 0x8000) && !start_game(g, g->start_delay)) {
-            *run = 0;
-            return;
-        }
         if (GetAsyncKeyState('M') & 0x8000) {
             g->state = MENU;
             g->need_redraw = 1;
@@ -411,7 +426,7 @@ void draw(const Game* g) {
     reset_cursor();
 
     if (g->state == MENU) {
-        printf("=== SNAKE ===%s\nBest: %d\n\n1 - Slow start\n2 - Fast start\n\nWASD / Arrows | P - Pause | X - Exit\n",
+        printf("=== SNAKE ===%s\nBest: %d\n\n1 - Slow start\n2 - Fast start\n\nWASD / Arrows | P - Pause | R - Restart | X - Exit\n",
             g->test ? " [TEST MODE: 4x3 board]" : "", g->best);
         return;
     }
@@ -428,7 +443,7 @@ void draw(const Game* g) {
         putchar('\n');
     }
 
-    printf("Score: %d | Best: %d | Delay: %d ms\n", g->score, g->best, g->delay);
+    printf("Score: %d | Best: %d | Delay: %d ms | R - Restart\n", g->score, g->best, g->delay);
     if (g->state == PAUSED) printf("PAUSED (P to resume)\n");
     if (g->state == GAME_OVER) printf("GAME OVER! R - Restart | M - Menu | X - Exit\n");
     if (g->state == WIN) printf("YOU WIN! R - Restart | M - Menu | X - Exit\n");
